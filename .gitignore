@@ -31,5 +31,7 @@ Thumbs.db
 *.swp
 *.tmp
 
-# Local GPT model files
-/examples/gpt/
+# Keep the example source while leaving the locally supplied models untracked.
+/examples/gpt/*
+!/examples/gpt/*.tmq
+!/examples/gpt/README.md

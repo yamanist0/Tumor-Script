@@ -1,0 +1,218 @@
+# A deliberately living, pure TumorScript Llama inference example.
+# Run from the repository root: lua main.lua examples/gpt/llama2.tmq
+# This layout describes the model.safetensors shipped alongside llama2.py.
+
+rna MODEL_FILE = "examples/gpt/model.safetensors"
+rna VOCAB_FILE = "examples/gpt/vocab.json"
+rna DATA_START = 30536
+
+# BF16 occupies the upper half of a float32. Reading overlapping pairs as
+# float32 keeps each BF16's high bits and includes its neighbour's low bits.
+# This small approximation avoids converting the 269 MB model beforehand.
+gene read_bf16(spec):
+    dna raw = ingest_binary(MODEL_FILE, spec.offset, spec.bytes)
+    rna even = decondense(spec.format, condense("<H", 0) + raw)
+    rna odd = decondense(spec.format, raw)
+    apoptosis membrane("even", even, "odd", odd)
+
+gene embedding(token):
+    rna row = membrane("offset", DATA_START + 1152 * floor(token), "bytes", 1152, "format", "<288f")
+    rna weights = read_bf16(row)
+    dna x = tumor()
+    for i in range(0, 288):
+        spread(x, weights.even[i])
+        spread(x, weights.odd[i])
+    apoptosis x
+
+# Matrices and activations are ordinary tumor arrays. Every indexed read has
+# TumorScript's normal observation effect; nothing is quarantined or biopsied.
+gene linear(x, spec):
+    rna weights = read_bf16(spec)
+    rna columns = range(0, spec.cols / 2)
+    dna result = tumor()
+    for row in range(0, spec.rows):
+        rna sum = tumor(0)
+        for col in columns:
+            sum[0] = sum[0] + weights.even[row * spec.cols / 2 + col] * x[2 * col] + weights.odd[row * spec.cols / 2 + col] * x[2 * col + 1]
+        spread(result, sum[0])
+    apoptosis result
+
+gene rmsnorm(x, spec):
+    rna weights = read_bf16(spec)
+    rna squares = tumor(0)
+    for i in range(0, 576):
+        squares[0] = squares[0] + x[i] * x[i]
+    dna scale = 1 / sqrt(squares[0] / 576 + 0.00001)
+    dna result = tumor()
+    for i in range(0, 288):
+        spread(result, x[2 * i] * scale * weights.even[i])
+        spread(result, x[2 * i + 1] * scale * weights.odd[i])
+    apoptosis result
+
+gene residual(left, right):
+    dna result = tumor()
+    for i in range(0, 576):
+        spread(result, left[i] + right[i])
+    apoptosis result
+
+# Hugging Face Llama uses two halves of each head for rotary positions.
+gene rotary(x, settings):
+    dna result = tumor()
+    for h in range(0, settings.heads):
+        dna first = tumor()
+        dna second = tumor()
+        for i in range(0, 32):
+            dna angle = settings.position / pow(100000, 2 * i / 64)
+            spread(first, x[h * 64 + i] * cos(angle) - x[h * 64 + 32 + i] * sin(angle))
+            spread(second, x[h * 64 + i] * sin(angle) + x[h * 64 + 32 + i] * cos(angle))
+        for item in first:
+            spread(result, item)
+        for item in second:
+            spread(result, item)
+    apoptosis result
+
+gene attention(query, key, value, layer):
+    dna position = mass(layer.cache)
+    rna q = rotary(query, membrane("heads", 9, "position", position))
+    rna k = rotary(key, membrane("heads", 3, "position", position))
+    spread(layer.cache, membrane("key", k, "value", value, "score", tumor(0), "weight", tumor(0)))
+    dna result = tumor()
+    # A one-item softmax is exactly 1, so the first position only needs V.
+    if mass(layer.cache) == 1:
+        for h in range(0, 9):
+            for i in range(0, 64):
+                spread(result, value[floor(h / 3) * 64 + i])
+        apoptosis result
+    for h in range(0, 9):
+        dna maximum = -1000000000
+        rna denominator = tumor(0)
+        for item in layer.cache:
+            rna dot = tumor(0)
+            for i in range(0, 64):
+                dot[0] = dot[0] + q[h * 64 + i] * item.key[floor(h / 3) * 64 + i]
+            item.score[0] = dot[0] / 8
+            if item.score[0] > maximum:
+                maximum = item.score[0]
+        for item in layer.cache:
+            item.weight[0] = exp(item.score[0] - maximum)
+            denominator[0] = denominator[0] + item.weight[0]
+        for i in range(0, 64):
+            rna weighted = tumor(0)
+            for item in layer.cache:
+                weighted[0] = weighted[0] + item.weight[0] * item.value[floor(h / 3) * 64 + i]
+            spread(result, weighted[0] / denominator[0])
+    apoptosis result
+
+gene transformer(token, layers):
+    dna x = embedding(token)
+    for layer in layers:
+        print("Katman ", layer.number, "/30")
+        rna a = rmsnorm(x, membrane("offset", DATA_START + layer.base, "bytes", 1152, "format", "<288f"))
+        rna q = linear(a, membrane("offset", DATA_START + layer.base + 6195456, "bytes", 663552, "format", "<165888f", "rows", 576, "cols", 576))
+        rna k = linear(a, membrane("offset", DATA_START + layer.base + 5310720, "bytes", 221184, "format", "<55296f", "rows", 192, "cols", 576))
+        rna v = linear(a, membrane("offset", DATA_START + layer.base + 6859008, "bytes", 221184, "format", "<55296f", "rows", 192, "cols", 576))
+        rna attended = attention(q, k, v, layer)
+        rna projected = linear(attended, membrane("offset", DATA_START + layer.base + 5531904, "bytes", 663552, "format", "<165888f", "rows", 576, "cols", 576))
+        x = residual(x, projected)
+        rna b = rmsnorm(x, membrane("offset", DATA_START + layer.base + 5309568, "bytes", 1152, "format", "<288f"))
+        rna gate = linear(b, membrane("offset", DATA_START + layer.base + 1770624, "bytes", 1769472, "format", "<442368f", "rows", 1536, "cols", 576))
+        rna up = linear(b, membrane("offset", DATA_START + layer.base + 3540096, "bytes", 1769472, "format", "<442368f", "rows", 1536, "cols", 576))
+        dna activated = tumor()
+        for i in range(0, 1536):
+            spread(activated, gate[i] / (1 + exp(-gate[i])) * up[i])
+        rna down = linear(activated, membrane("offset", DATA_START + layer.base + 1152, "bytes", 1769472, "format", "<442368f", "rows", 576, "cols", 1536))
+        x = residual(x, down)
+    apoptosis rmsnorm(x, membrane("offset", DATA_START + 269028864, "bytes", 1152, "format", "<288f"))
+
+# The output head shares the embedding matrix. Read 128 rows at a time so the
+# full vocabulary does not require unpacking 28 million floats at once.
+gene next_token(x):
+    dna best_score = -1000000000
+    dna best_token = 0
+    for batch in range(0, 384):
+        rna block = membrane("offset", DATA_START + 2 * floor(batch * 73728), "bytes", 147456, "format", "<36864f", "rows", 128, "cols", 576)
+        rna scores = linear(x, block)
+        for row in range(0, 128):
+            if scores[row] > best_score:
+                best_score = scores[row]
+                best_token = batch * 128 + row
+    apoptosis best_token
+
+gene encode(text, vocabulary, bytes):
+    dna pieces = tumor()
+    for byte in text:
+        spread(pieces, bytes[byte])
+    # This vocabulary assigns merged symbols in BPE rank order. Combining
+    # the lowest-ranked available pair is a small byte-level BPE tokenizer.
+    while mass(pieces) > 1:
+        rna best = membrane("index", -1, "rank", 1000000000, "piece", "")
+        for i in range(0, mass(pieces) - 1):
+            dna combined = pieces[i] + pieces[i + 1]
+            dna rank = vocabulary[combined]
+            if rank != nil and rank < best.rank:
+                best.index = i
+                best.rank = rank
+                best.piece = combined
+        if best.index < 0:
+            remission
+        pieces[best.index] = best.piece
+        excise(pieces, best.index + 1)
+    dna tokens = tumor()
+    for piece in pieces:
+        spread(tokens, vocabulary[piece])
+    apoptosis tokens
+
+gene decode(piece, bytes):
+    dna result = tumor()
+    dna pending = ""
+    for byte in piece:
+        if pending != "":
+            spread(result, bytes[pending + byte])
+            pending = ""
+        elif contains(bytes, byte):
+            spread(result, bytes[byte])
+        else:
+            pending = byte
+    apoptosis fuse(result, "")
+
+gene main():
+    if not file_exists(MODEL_FILE) or not file_exists(VOCAB_FILE) or not file_exists("examples/gpt/config.json"):
+        print("Model, config or vocabulary missing. Run from the repository root with the model files in examples/gpt.")
+        apoptosis nil
+    rna config = ingest_json("examples/gpt/config.json")
+    if config.hidden_size != 576 or config.intermediate_size != 1536 or config.num_hidden_layers != 30 or config.num_attention_heads != 9 or config.num_key_value_heads != 3 or config.vocab_size != 49152 or config.rope_theta != 100000:
+        print("This example expects the 576-dimensional, 30-layer model supplied with llama2.py.")
+        apoptosis nil
+    rna prefix = ingest_binary(MODEL_FILE, 0, 8)
+    rna header = ingest_binary(MODEL_FILE, 8, 30528)
+    if prefix != condense("<Q", 30528) or not contains(header, "\"model.embed_tokens.weight\":{\"dtype\":\"BF16\",\"shape\":[49152,576],\"data_offsets\":[0,56623104]}") or not contains(header, "\"model.norm.weight\":{\"dtype\":\"BF16\",\"shape\":[576],\"data_offsets\":[269028864,269030016]}"):
+        print("This safetensors file does not have the expected BF16 tensor layout.")
+        apoptosis nil
+    rna vocabulary = ingest_json(VOCAB_FILE)
+    rna encode_bytes = membrane(condense("<B", 0), "Ā", condense("<B", 1), "ā", condense("<B", 2), "Ă", condense("<B", 3), "ă", condense("<B", 4), "Ą", condense("<B", 5), "ą", condense("<B", 6), "Ć", condense("<B", 7), "ć", condense("<B", 8), "Ĉ", condense("<B", 9), "ĉ", condense("<B", 10), "Ċ", condense("<B", 11), "ċ", condense("<B", 12), "Č", condense("<B", 13), "č", condense("<B", 14), "Ď", condense("<B", 15), "ď", condense("<B", 16), "Đ", condense("<B", 17), "đ", condense("<B", 18), "Ē", condense("<B", 19), "ē", condense("<B", 20), "Ĕ", condense("<B", 21), "ĕ", condense("<B", 22), "Ė", condense("<B", 23), "ė", condense("<B", 24), "Ę", condense("<B", 25), "ę", condense("<B", 26), "Ě", condense("<B", 27), "ě", condense("<B", 28), "Ĝ", condense("<B", 29), "ĝ", condense("<B", 30), "Ğ", condense("<B", 31), "ğ", condense("<B", 32), "Ġ", condense("<B", 33), "!", condense("<B", 34), "\"", condense("<B", 35), "#", condense("<B", 36), "$", condense("<B", 37), "%", condense("<B", 38), "&", condense("<B", 39), "'", condense("<B", 40), "(", condense("<B", 41), ")", condense("<B", 42), "*", condense("<B", 43), "+", condense("<B", 44), ",", condense("<B", 45), "-", condense("<B", 46), ".", condense("<B", 47), "/", condense("<B", 48), "0", condense("<B", 49), "1", condense("<B", 50), "2", condense("<B", 51), "3", condense("<B", 52), "4", condense("<B", 53), "5", condense("<B", 54), "6", condense("<B", 55), "7", condense("<B", 56), "8", condense("<B", 57), "9", condense("<B", 58), ":", condense("<B", 59), ";", condense("<B", 60), "<", condense("<B", 61), "=", condense("<B", 62), ">", condense("<B", 63), "?", condense("<B", 64), "@", condense("<B", 65), "A", condense("<B", 66), "B", condense("<B", 67), "C", condense("<B", 68), "D", condense("<B", 69), "E", condense("<B", 70), "F", condense("<B", 71), "G", condense("<B", 72), "H", condense("<B", 73), "I", condense("<B", 74), "J", condense("<B", 75), "K", condense("<B", 76), "L", condense("<B", 77), "M", condense("<B", 78), "N", condense("<B", 79), "O", condense("<B", 80), "P", condense("<B", 81), "Q", condense("<B", 82), "R", condense("<B", 83), "S", condense("<B", 84), "T", condense("<B", 85), "U", condense("<B", 86), "V", condense("<B", 87), "W", condense("<B", 88), "X", condense("<B", 89), "Y", condense("<B", 90), "Z", condense("<B", 91), "[", condense("<B", 92), "\\", condense("<B", 93), "]", condense("<B", 94), "^", condense("<B", 95), "_", condense("<B", 96), "`", condense("<B", 97), "a", condense("<B", 98), "b", condense("<B", 99), "c", condense("<B", 100), "d", condense("<B", 101), "e", condense("<B", 102), "f", condense("<B", 103), "g", condense("<B", 104), "h", condense("<B", 105), "i", condense("<B", 106), "j", condense("<B", 107), "k", condense("<B", 108), "l", condense("<B", 109), "m", condense("<B", 110), "n", condense("<B", 111), "o", condense("<B", 112), "p", condense("<B", 113), "q", condense("<B", 114), "r", condense("<B", 115), "s", condense("<B", 116), "t", condense("<B", 117), "u", condense("<B", 118), "v", condense("<B", 119), "w", condense("<B", 120), "x", condense("<B", 121), "y", condense("<B", 122), "z", condense("<B", 123), "{", condense("<B", 124), "|", condense("<B", 125), "}", condense("<B", 126), "~", condense("<B", 127), "ġ", condense("<B", 128), "Ģ", condense("<B", 129), "ģ", condense("<B", 130), "Ĥ", condense("<B", 131), "ĥ", condense("<B", 132), "Ħ", condense("<B", 133), "ħ", condense("<B", 134), "Ĩ", condense("<B", 135), "ĩ", condense("<B", 136), "Ī", condense("<B", 137), "ī", condense("<B", 138), "Ĭ", condense("<B", 139), "ĭ", condense("<B", 140), "Į", condense("<B", 141), "į", condense("<B", 142), "İ", condense("<B", 143), "ı", condense("<B", 144), "Ĳ", condense("<B", 145), "ĳ", condense("<B", 146), "Ĵ", condense("<B", 147), "ĵ", condense("<B", 148), "Ķ", condense("<B", 149), "ķ", condense("<B", 150), "ĸ", condense("<B", 151), "Ĺ", condense("<B", 152), "ĺ", condense("<B", 153), "Ļ", condense("<B", 154), "ļ", condense("<B", 155), "Ľ", condense("<B", 156), "ľ", condense("<B", 157), "Ŀ", condense("<B", 158), "ŀ", condense("<B", 159), "Ł", condense("<B", 160), "ł", condense("<B", 161), "¡", condense("<B", 162), "¢", condense("<B", 163), "£", condense("<B", 164), "¤", condense("<B", 165), "¥", condense("<B", 166), "¦", condense("<B", 167), "§", condense("<B", 168), "¨", condense("<B", 169), "©", condense("<B", 170), "ª", condense("<B", 171), "«", condense("<B", 172), "¬", condense("<B", 173), "Ń", condense("<B", 174), "®", condense("<B", 175), "¯", condense("<B", 176), "°", condense("<B", 177), "±", condense("<B", 178), "²", condense("<B", 179), "³", condense("<B", 180), "´", condense("<B", 181), "µ", condense("<B", 182), "¶", condense("<B", 183), "·", condense("<B", 184), "¸", condense("<B", 185), "¹", condense("<B", 186), "º", condense("<B", 187), "»", condense("<B", 188), "¼", condense("<B", 189), "½", condense("<B", 190), "¾", condense("<B", 191), "¿", condense("<B", 192), "À", condense("<B", 193), "Á", condense("<B", 194), "Â", condense("<B", 195), "Ã", condense("<B", 196), "Ä", condense("<B", 197), "Å", condense("<B", 198), "Æ", condense("<B", 199), "Ç", condense("<B", 200), "È", condense("<B", 201), "É", condense("<B", 202), "Ê", condense("<B", 203), "Ë", condense("<B", 204), "Ì", condense("<B", 205), "Í", condense("<B", 206), "Î", condense("<B", 207), "Ï", condense("<B", 208), "Ð", condense("<B", 209), "Ñ", condense("<B", 210), "Ò", condense("<B", 211), "Ó", condense("<B", 212), "Ô", condense("<B", 213), "Õ", condense("<B", 214), "Ö", condense("<B", 215), "×", condense("<B", 216), "Ø", condense("<B", 217), "Ù", condense("<B", 218), "Ú", condense("<B", 219), "Û", condense("<B", 220), "Ü", condense("<B", 221), "Ý", condense("<B", 222), "Þ", condense("<B", 223), "ß", condense("<B", 224), "à", condense("<B", 225), "á", condense("<B", 226), "â", condense("<B", 227), "ã", condense("<B", 228), "ä", condense("<B", 229), "å", condense("<B", 230), "æ", condense("<B", 231), "ç", condense("<B", 232), "è", condense("<B", 233), "é", condense("<B", 234), "ê", condense("<B", 235), "ë", condense("<B", 236), "ì", condense("<B", 237), "í", condense("<B", 238), "î", condense("<B", 239), "ï", condense("<B", 240), "ð", condense("<B", 241), "ñ", condense("<B", 242), "ò", condense("<B", 243), "ó", condense("<B", 244), "ô", condense("<B", 245), "õ", condense("<B", 246), "ö", condense("<B", 247), "÷", condense("<B", 248), "ø", condense("<B", 249), "ù", condense("<B", 250), "ú", condense("<B", 251), "û", condense("<B", 252), "ü", condense("<B", 253), "ý", condense("<B", 254), "þ", condense("<B", 255), "ÿ")
+    rna decode_bytes = membrane("Ā", condense("<B", 0), "ā", condense("<B", 1), "Ă", condense("<B", 2), "ă", condense("<B", 3), "Ą", condense("<B", 4), "ą", condense("<B", 5), "Ć", condense("<B", 6), "ć", condense("<B", 7), "Ĉ", condense("<B", 8), "ĉ", condense("<B", 9), "Ċ", condense("<B", 10), "ċ", condense("<B", 11), "Č", condense("<B", 12), "č", condense("<B", 13), "Ď", condense("<B", 14), "ď", condense("<B", 15), "Đ", condense("<B", 16), "đ", condense("<B", 17), "Ē", condense("<B", 18), "ē", condense("<B", 19), "Ĕ", condense("<B", 20), "ĕ", condense("<B", 21), "Ė", condense("<B", 22), "ė", condense("<B", 23), "Ę", condense("<B", 24), "ę", condense("<B", 25), "Ě", condense("<B", 26), "ě", condense("<B", 27), "Ĝ", condense("<B", 28), "ĝ", condense("<B", 29), "Ğ", condense("<B", 30), "ğ", condense("<B", 31), "Ġ", condense("<B", 32), "!", condense("<B", 33), "\"", condense("<B", 34), "#", condense("<B", 35), "$", condense("<B", 36), "%", condense("<B", 37), "&", condense("<B", 38), "'", condense("<B", 39), "(", condense("<B", 40), ")", condense("<B", 41), "*", condense("<B", 42), "+", condense("<B", 43), ",", condense("<B", 44), "-", condense("<B", 45), ".", condense("<B", 46), "/", condense("<B", 47), "0", condense("<B", 48), "1", condense("<B", 49), "2", condense("<B", 50), "3", condense("<B", 51), "4", condense("<B", 52), "5", condense("<B", 53), "6", condense("<B", 54), "7", condense("<B", 55), "8", condense("<B", 56), "9", condense("<B", 57), ":", condense("<B", 58), ";", condense("<B", 59), "<", condense("<B", 60), "=", condense("<B", 61), ">", condense("<B", 62), "?", condense("<B", 63), "@", condense("<B", 64), "A", condense("<B", 65), "B", condense("<B", 66), "C", condense("<B", 67), "D", condense("<B", 68), "E", condense("<B", 69), "F", condense("<B", 70), "G", condense("<B", 71), "H", condense("<B", 72), "I", condense("<B", 73), "J", condense("<B", 74), "K", condense("<B", 75), "L", condense("<B", 76), "M", condense("<B", 77), "N", condense("<B", 78), "O", condense("<B", 79), "P", condense("<B", 80), "Q", condense("<B", 81), "R", condense("<B", 82), "S", condense("<B", 83), "T", condense("<B", 84), "U", condense("<B", 85), "V", condense("<B", 86), "W", condense("<B", 87), "X", condense("<B", 88), "Y", condense("<B", 89), "Z", condense("<B", 90), "[", condense("<B", 91), "\\", condense("<B", 92), "]", condense("<B", 93), "^", condense("<B", 94), "_", condense("<B", 95), "`", condense("<B", 96), "a", condense("<B", 97), "b", condense("<B", 98), "c", condense("<B", 99), "d", condense("<B", 100), "e", condense("<B", 101), "f", condense("<B", 102), "g", condense("<B", 103), "h", condense("<B", 104), "i", condense("<B", 105), "j", condense("<B", 106), "k", condense("<B", 107), "l", condense("<B", 108), "m", condense("<B", 109), "n", condense("<B", 110), "o", condense("<B", 111), "p", condense("<B", 112), "q", condense("<B", 113), "r", condense("<B", 114), "s", condense("<B", 115), "t", condense("<B", 116), "u", condense("<B", 117), "v", condense("<B", 118), "w", condense("<B", 119), "x", condense("<B", 120), "y", condense("<B", 121), "z", condense("<B", 122), "{", condense("<B", 123), "|", condense("<B", 124), "}", condense("<B", 125), "~", condense("<B", 126), "ġ", condense("<B", 127), "Ģ", condense("<B", 128), "ģ", condense("<B", 129), "Ĥ", condense("<B", 130), "ĥ", condense("<B", 131), "Ħ", condense("<B", 132), "ħ", condense("<B", 133), "Ĩ", condense("<B", 134), "ĩ", condense("<B", 135), "Ī", condense("<B", 136), "ī", condense("<B", 137), "Ĭ", condense("<B", 138), "ĭ", condense("<B", 139), "Į", condense("<B", 140), "į", condense("<B", 141), "İ", condense("<B", 142), "ı", condense("<B", 143), "Ĳ", condense("<B", 144), "ĳ", condense("<B", 145), "Ĵ", condense("<B", 146), "ĵ", condense("<B", 147), "Ķ", condense("<B", 148), "ķ", condense("<B", 149), "ĸ", condense("<B", 150), "Ĺ", condense("<B", 151), "ĺ", condense("<B", 152), "Ļ", condense("<B", 153), "ļ", condense("<B", 154), "Ľ", condense("<B", 155), "ľ", condense("<B", 156), "Ŀ", condense("<B", 157), "ŀ", condense("<B", 158), "Ł", condense("<B", 159), "ł", condense("<B", 160), "¡", condense("<B", 161), "¢", condense("<B", 162), "£", condense("<B", 163), "¤", condense("<B", 164), "¥", condense("<B", 165), "¦", condense("<B", 166), "§", condense("<B", 167), "¨", condense("<B", 168), "©", condense("<B", 169), "ª", condense("<B", 170), "«", condense("<B", 171), "¬", condense("<B", 172), "Ń", condense("<B", 173), "®", condense("<B", 174), "¯", condense("<B", 175), "°", condense("<B", 176), "±", condense("<B", 177), "²", condense("<B", 178), "³", condense("<B", 179), "´", condense("<B", 180), "µ", condense("<B", 181), "¶", condense("<B", 182), "·", condense("<B", 183), "¸", condense("<B", 184), "¹", condense("<B", 185), "º", condense("<B", 186), "»", condense("<B", 187), "¼", condense("<B", 188), "½", condense("<B", 189), "¾", condense("<B", 190), "¿", condense("<B", 191), "À", condense("<B", 192), "Á", condense("<B", 193), "Â", condense("<B", 194), "Ã", condense("<B", 195), "Ä", condense("<B", 196), "Å", condense("<B", 197), "Æ", condense("<B", 198), "Ç", condense("<B", 199), "È", condense("<B", 200), "É", condense("<B", 201), "Ê", condense("<B", 202), "Ë", condense("<B", 203), "Ì", condense("<B", 204), "Í", condense("<B", 205), "Î", condense("<B", 206), "Ï", condense("<B", 207), "Ð", condense("<B", 208), "Ñ", condense("<B", 209), "Ò", condense("<B", 210), "Ó", condense("<B", 211), "Ô", condense("<B", 212), "Õ", condense("<B", 213), "Ö", condense("<B", 214), "×", condense("<B", 215), "Ø", condense("<B", 216), "Ù", condense("<B", 217), "Ú", condense("<B", 218), "Û", condense("<B", 219), "Ü", condense("<B", 220), "Ý", condense("<B", 221), "Þ", condense("<B", 222), "ß", condense("<B", 223), "à", condense("<B", 224), "á", condense("<B", 225), "â", condense("<B", 226), "ã", condense("<B", 227), "ä", condense("<B", 228), "å", condense("<B", 229), "æ", condense("<B", 230), "ç", condense("<B", 231), "è", condense("<B", 232), "é", condense("<B", 233), "ê", condense("<B", 234), "ë", condense("<B", 235), "ì", condense("<B", 236), "í", condense("<B", 237), "î", condense("<B", 238), "ï", condense("<B", 239), "ð", condense("<B", 240), "ñ", condense("<B", 241), "ò", condense("<B", 242), "ó", condense("<B", 243), "ô", condense("<B", 244), "õ", condense("<B", 245), "ö", condense("<B", 246), "÷", condense("<B", 247), "ø", condense("<B", 248), "ù", condense("<B", 249), "ú", condense("<B", 250), "û", condense("<B", 251), "ü", condense("<B", 252), "ý", condense("<B", 253), "þ", condense("<B", 254), "ÿ", condense("<B", 255))
+    rna inverse_vocabulary = membrane()
+    for piece in receptors(vocabulary):
+        inverse_vocabulary[vocabulary[piece]] = piece
+    rna layers = tumor(membrane("number", 1, "base", 56623104, "cache", tumor()), membrane("number", 2, "base", 63703296, "cache", tumor()), membrane("number", 3, "base", 141585408, "cache", tumor()), membrane("number", 4, "base", 219467520, "cache", tumor()), membrane("number", 5, "base", 226547712, "cache", tumor()), membrane("number", 6, "base", 233627904, "cache", tumor()), membrane("number", 7, "base", 240708096, "cache", tumor()), membrane("number", 8, "base", 247788288, "cache", tumor()), membrane("number", 9, "base", 254868480, "cache", tumor()), membrane("number", 10, "base", 261948672, "cache", tumor()), membrane("number", 11, "base", 70783488, "cache", tumor()), membrane("number", 12, "base", 77863680, "cache", tumor()), membrane("number", 13, "base", 84943872, "cache", tumor()), membrane("number", 14, "base", 92024064, "cache", tumor()), membrane("number", 15, "base", 99104256, "cache", tumor()), membrane("number", 16, "base", 106184448, "cache", tumor()), membrane("number", 17, "base", 113264640, "cache", tumor()), membrane("number", 18, "base", 120344832, "cache", tumor()), membrane("number", 19, "base", 127425024, "cache", tumor()), membrane("number", 20, "base", 134505216, "cache", tumor()), membrane("number", 21, "base", 148665600, "cache", tumor()), membrane("number", 22, "base", 155745792, "cache", tumor()), membrane("number", 23, "base", 162825984, "cache", tumor()), membrane("number", 24, "base", 169906176, "cache", tumor()), membrane("number", 25, "base", 176986368, "cache", tumor()), membrane("number", 26, "base", 184066560, "cache", tumor()), membrane("number", 27, "base", 191146752, "cache", tumor()), membrane("number", 28, "base", 198226944, "cache", tumor()), membrane("number", 29, "base", 205307136, "cache", tumor()), membrane("number", 30, "base", 212387328, "cache", tumor()))
+    for layer in layers:
+        rna marker = "\"model.layers." + to_string(layer.number - 1) + ".input_layernorm.weight\":{\"dtype\":\"BF16\",\"shape\":[576],\"data_offsets\":[" + to_string(layer.base) + "," + to_string(layer.base + 1152) + "]}"
+        if not contains(header, marker):
+            print("This safetensors file has different layer offsets.")
+            apoptosis nil
+    print("Safetensors model ready. Pure TumorScript is very slow; each token runs 30 layers.")
+    dna prompt = absorb("Prompt (empty starts with BOS): ")
+    dna tokens = encode(prompt, vocabulary, encode_bytes)
+    if mass(tokens) == 0:
+        spread(tokens, 0)
+    dna state = membrane("hidden", tumor())
+    for token in tokens:
+        state.hidden = transformer(token, layers)
+    for step in range(0, 4):
+        print("Cikti sozlugu hesaplaniyor...")
+        dna token = next_token(state.hidden)
+        if token == 0:
+            remission
+        print(decode(inverse_vocabulary[floor(token)], decode_bytes))
+        if step < 3:
+            state.hidden = transformer(token, layers)
