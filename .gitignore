@@ -30,3 +30,6 @@ Thumbs.db
 .idea/
 *.swp
 *.tmp
+
+# Local GPT model files
+/examples/gpt/

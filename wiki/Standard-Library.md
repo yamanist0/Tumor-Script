@@ -35,6 +35,19 @@ if log != nil:
     print("log contents: ", log)
 ```
 
+### `ingest_binary(path, offset?, length?)` — Binary File Read
+
+Reads raw file bytes into a string without text-mode newline or end-of-file conversion. The optional `offset` is zero-based and defaults to `0`; `length` defaults to the rest of the file. A read beyond the end returns an empty string, and an unavailable file returns `nil`. Offsets and lengths must be non-negative integers. The aliases are `read_binary`, `read_bytes`, `fs.read_bytes`, and `io.read_bytes`.
+
+```python
+# Read only the first eight bytes, even if the file is very large.
+rna header = ingest_binary("model.safetensors", 0, 8)
+rna header_size = biopsy(biopsy_from("<Q", header, 0), 0)
+print("header bytes: ", header_size)
+```
+
+Use `rna` for binary buffers and run calculations inside `quarantine` when their arguments and intermediate values must remain exact.
+
 ### `secrete(path, content)` — File Write
 
 Writes content to a file, overwriting any existing data. Returns `true` on success.
@@ -288,6 +301,8 @@ dna mutated_json = transcribe(patient, 2, 0.05)
 
 Synthesizes living cellular structures from a JSON string payload. JSON objects become `membrane` receptors (supporting dot access and dynamic mutation), and JSON arrays become `tumor` arrays (supporting observation effect drift and biopsy).
 
+JSON `null` is read as `nil` in TumorScript. Null object keys and array positions are retained and serialized back as `null`: `contains(object, key)` distinguishes a present null key from a missing key, and `unbind` removes a key. A `nil` assigned or appended to a collection also serializes as `null`.
+
 | Biomorphic Name | Conventional Aliases |
 |---|---|
 | `express(str)` | `json.loads(str)`, `json.decode(str)`, `genome.express(str)` |
@@ -465,6 +480,14 @@ dna vals = biopsy_from("<2i", updated, 4)
 print("Extracted: ", vals[0], ", ", vals[1])
 ```
 
+BF16 values can be decoded without another library. The following gene reads one little-endian BF16 value at a zero-based byte offset by placing its bits in the upper half of a float32. Call it inside `quarantine` so its parameters and intermediate values do not mutate:
+
+```python
+gene bf16_le(buffer, offset):
+    rna bits = biopsy(biopsy_from("<H", buffer, offset), 0)
+    apoptosis biopsy(decondense("<f", condense("<2H", 0, bits)), 0)
+```
+
 ### `cleave(format, buffer)` — Iterative Record Slicing
 
 Unpacks repeated records from a stream whose length is an exact multiple of the record size. Returns a `tumor` of `tumor` arrays.
@@ -516,6 +539,7 @@ print("Strain: ", diag.strain)
 |---|---|---|---|
 | **I/O** | `absorb(prompt?)` | `input()` | Read user input |
 | | `ingest(path)` | `read_file()` | Read file contents |
+| | `ingest_binary(path, offset?, length?)` | `fs.read_bytes()` | Read raw file bytes or a byte range |
 | | `secrete(path, data)` | `write_file()` | Write to file |
 | | `infiltrate(path, data)` | `append_file()` | Append to file |
 | | `file_exists(path)` | `fs.exists()` | Check file existence |

@@ -3,6 +3,10 @@
 
 local json = {}
 
+-- Lua nil cannot occupy an array slot or a map value, so retain JSON null
+-- internally until a value is returned to TumorScript.
+json.null = {}
+
 -- helper to make tumor arrays
 local function make_tumor(elements)
     local original = {}
@@ -67,7 +71,7 @@ function json.transcribe(val, indent_opt, entropy_rate)
     local rate = tonumber(entropy_rate) or 0
 
     local function encode_internal(v, level)
-        if v == nil then
+        if v == nil or v == json.null then
             return "null"
         end
 
@@ -381,7 +385,7 @@ function json.express(str)
             return false
         elseif str:sub(pos, pos + 3) == "null" then
             pos = pos + 4
-            return nil
+            return json.null
         else
             error(syntax_error("unexpected character '" .. c .. "'"))
         end
@@ -411,7 +415,7 @@ function json.karyotype(target)
     local is_text = false
     if type(target) == "string" then
         local parsed, err = json.express(target)
-        if not parsed then
+        if err then
             return make_membrane({
                 "valid", false,
                 "error", tostring(err),
@@ -429,7 +433,7 @@ function json.karyotype(target)
     local tumor_cells = 0
 
     local function inspect_depth(v, current_depth)
-        if type(v) ~= "table" then
+        if v == json.null or type(v) ~= "table" then
             total_mass = total_mass + 1
             return current_depth
         end
@@ -461,7 +465,7 @@ function json.karyotype(target)
 
     local depth = inspect_depth(val, 1)
     local primary_strain = "primitive"
-    if type(val) == "table" and val.__type then
+    if val ~= json.null and type(val) == "table" and val.__type then
         primary_strain = val.__type
     end
 
@@ -482,7 +486,7 @@ function json.transduce(target, source)
     local payload = source
     if type(source) == "string" then
         local p, err = json.express(source)
-        if not p then return nil, err end
+        if err then return nil, err end
         payload = p
     end
 

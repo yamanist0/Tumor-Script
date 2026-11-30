@@ -149,6 +149,7 @@ TumorScript uses exclusively the `.tmq` (Tumor Quarantine) file extension for ex
 | **I/O** | | |
 | `input(prompt?)` | `absorb(prompt?)` | Read a line from standard input (user absorption). |
 | `read_file(path)` | `ingest(path)` | Ingest file contents into a string. |
+| `read_bytes(path, offset?, length?)` | `ingest_binary(path, offset?, length?)` | Read a raw binary file or byte range. |
 | `write_file(path, data)` | `secrete(path, data)` | Secrete data into a file (overwrite). |
 | `append_file(path, data)` | `infiltrate(path, data)` | Infiltrate additional data into an existing file. |
 | `file_exists(path)` | `file_exists(path)` | Check if a file path exists. |

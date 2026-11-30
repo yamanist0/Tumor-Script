@@ -8,6 +8,21 @@ local capsid_mod = require("src.capsid")
 local interpreter = {}
 interpreter.__index = interpreter
 
+-- Keep JSON null placeholders in collections, but expose them as nil.
+local function unwrap_json_null(value)
+    if value == json_mod.null then return nil end
+    return value
+end
+
+local function nonnegative_integer(value, label)
+    local number = tonumber(value)
+    local integer = number and math.tointeger(number)
+    if not integer or integer < 0 then
+        error("IO_TUMOR: " .. label .. " must be a non-negative integer")
+    end
+    return integer
+end
+
 -- makes a new tumor array
 local function make_tumor(elements)
     local original = {}
@@ -108,7 +123,7 @@ end
 
 -- pretty format values for printing
 function interpreter:format_val(val)
-    if val == nil then return "nil" end
+    if val == nil or val == json_mod.null then return "nil" end
     if type(val) == "table" then
         if val.__type == "tumor" then
             local items = {}
@@ -423,7 +438,7 @@ function interpreter:exec_assignment(stmt)
     elseif target.node_type == "dot_access" then
         local obj = self:eval_expression(target.object)
         if type(obj) == "table" and obj.__type == "membrane" then
-            obj.receptors[target.field] = value
+            obj.receptors[target.field] = value == nil and json_mod.null or value
         elseif type(obj) == "table" and obj.__cell_data then
             local field_name = target.field
             local field_var = obj.__cell_data[field_name]
@@ -447,12 +462,13 @@ function interpreter:exec_assignment(stmt)
             if lua_idx < 1 or lua_idx > #obj.elements then
                 error("RUNTIME_TUMOR: tumor index out of bounds: " .. tostring(idx))
             end
-            obj.elements[lua_idx] = value
-            obj.original_elements[lua_idx] = value
+            local element = value == nil and json_mod.null or value
+            obj.elements[lua_idx] = element
+            obj.original_elements[lua_idx] = element
             obj.rates[lua_idx] = memory.INITIAL_MUTATION_RATE
             obj.reads[lua_idx] = 0
         elseif type(obj) == "table" and obj.__type == "membrane" then
-            obj.receptors[tostring(idx)] = value
+            obj.receptors[tostring(idx)] = value == nil and json_mod.null or value
         elseif type(obj) == "table" then
             obj[idx] = value
         else
@@ -580,7 +596,7 @@ function interpreter:exec_for(stmt)
 
     for _, val in ipairs(items) do
         self.mem:push_scope()
-        self.mem:declare(stmt.var_name, val, "dna")
+        self.mem:declare(stmt.var_name, unwrap_json_null(val), "dna")
         local result, signal = self:exec_block(stmt.body)
         self.mem:pop_scope()
 
@@ -671,7 +687,8 @@ function interpreter:eval_expression(expr)
     elseif t == "tumor_literal" then
         local elems = {}
         for _, el_expr in ipairs(expr.elements) do
-            elems[#elems + 1] = self:eval_expression(el_expr)
+            local value = self:eval_expression(el_expr)
+            elems[#elems + 1] = value == nil and json_mod.null or value
         end
         return make_tumor(elems)
     elseif t == "identifier" then
@@ -706,7 +723,7 @@ end
 function interpreter:eval_dot_access(expr)
     local obj = self:eval_expression(expr.object)
     if type(obj) == "table" and obj.__type == "membrane" then
-        return obj.receptors[expr.field]
+        return unwrap_json_null(obj.receptors[expr.field])
     end
     if type(obj) == "table" and obj.__cell_data then
         local field = obj.__cell_data[expr.field]
@@ -778,9 +795,9 @@ function interpreter:eval_index_get(obj, idx)
                 end
             end
         end
-        return obj.elements[lua_idx]
+        return unwrap_json_null(obj.elements[lua_idx])
     elseif type(obj) == "table" and obj.__type == "membrane" then
-        return obj.receptors[tostring(idx)]
+        return unwrap_json_null(obj.receptors[tostring(idx)])
     elseif type(obj) == "string" then
         local raw_idx = math.floor(tonumber(idx) or 0)
         local sidx = raw_idx < 0 and (#obj + raw_idx + 1) or (raw_idx + 1)
@@ -847,8 +864,9 @@ end
 function interpreter:eval_call(expr)
     local callee = expr.callee
     local args = {}
-    for _, arg_expr in ipairs(expr.arguments) do
-        args[#args + 1] = self:eval_expression(arg_expr)
+    local arg_count = #expr.arguments
+    for i, arg_expr in ipairs(expr.arguments) do
+        args[i] = self:eval_expression(arg_expr)
     end
 
     local gene_name = nil
@@ -864,8 +882,14 @@ function interpreter:eval_call(expr)
 
     -- built in routines
     if gene_name == "tumor" then
+        for i = 1, arg_count do
+            if args[i] == nil then args[i] = json_mod.null end
+        end
         return make_tumor(args)
     elseif gene_name == "membrane" then
+        for i = 2, arg_count, 2 do
+            if args[i] == nil then args[i] = json_mod.null end
+        end
         return make_membrane(args)
     elseif gene_name == "necrosis" then
         return make_necrosis(args[1] or 1, args[2])
@@ -873,12 +897,12 @@ function interpreter:eval_call(expr)
         local start = 0
         local stop = 0
         local step = 1
-        if #args == 1 then
+        if arg_count == 1 then
             stop = tonumber(args[1]) or 0
-        elseif #args == 2 then
+        elseif arg_count == 2 then
             start = tonumber(args[1]) or 0
             stop = tonumber(args[2]) or 0
-        elseif #args >= 3 then
+        elseif arg_count >= 3 then
             start = tonumber(args[1]) or 0
             stop = tonumber(args[2]) or 0
             step = tonumber(args[3]) or 1
@@ -903,12 +927,12 @@ function interpreter:eval_call(expr)
         local raw_idx = math.floor(tonumber(args[2]) or 0)
         if type(t) == "table" and t.__type == "tumor" then
             local idx = raw_idx < 0 and (#t.elements + raw_idx + 1) or (raw_idx + 1)
-            return t.elements[idx]
+            return unwrap_json_null(t.elements[idx])
         end
         error("RUNTIME_TUMOR: biopsy expects a tumor object")
     elseif gene_name == "spread" then
         local t = args[1]
-        local val = args[2]
+        local val = args[2] == nil and json_mod.null or args[2]
         if type(t) == "table" and t.__type == "tumor" then
             t.elements[#t.elements + 1] = val
             t.original_elements[#t.original_elements + 1] = val
@@ -929,7 +953,7 @@ function interpreter:eval_call(expr)
             table.remove(t.original_elements, idx)
             table.remove(t.rates, idx)
             table.remove(t.reads, idx)
-            return excised
+            return unwrap_json_null(excised)
         end
         error("RUNTIME_TUMOR: excise expects a tumor object")
     elseif gene_name == "mass" or gene_name == "len" then
@@ -971,7 +995,7 @@ function interpreter:eval_call(expr)
     elseif gene_name == "bind" then
         local m = args[1]
         local key = tostring(args[2])
-        local val = args[3]
+        local val = args[3] == nil and json_mod.null or args[3]
         if type(m) == "table" and m.__type == "membrane" then
             m.receptors[key] = val
             return m
@@ -983,7 +1007,7 @@ function interpreter:eval_call(expr)
         if type(m) == "table" and m.__type == "membrane" then
             local old = m.receptors[key]
             m.receptors[key] = nil
-            return old
+            return unwrap_json_null(old)
         end
         error("RUNTIME_TUMOR: unbind expects a membrane object")
     elseif gene_name == "receptors" then
@@ -1006,6 +1030,29 @@ function interpreter:eval_call(expr)
         end
         local line = io.read("*l")
         return line or ""
+    elseif gene_name == "ingest_binary" or gene_name == "read_binary" or gene_name == "read_bytes" then
+        local path = tostring(args[1] or "")
+        local offset = args[2] == nil and 0 or nonnegative_integer(args[2], "offset")
+        local length
+        if args[3] ~= nil then length = nonnegative_integer(args[3], "length") end
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local position, seek_err = f:seek("set", offset)
+        if position == nil then
+            f:close()
+            error("IO_TUMOR: failed to seek binary file: " .. tostring(seek_err))
+        end
+        local content, read_err
+        if length == 0 then
+            content = ""
+        elseif length == nil then
+            content, read_err = f:read("*a")
+        else
+            content, read_err = f:read(length)
+        end
+        f:close()
+        if read_err then error("IO_TUMOR: failed to read binary file: " .. tostring(read_err)) end
+        return content or ""
     elseif gene_name == "read_file" or gene_name == "ingest"
        or ((module_name == "fs" or module_name == "io") and gene_name == "read_file") then
         local path = tostring(args[1] or "")
@@ -1051,7 +1098,7 @@ function interpreter:eval_call(expr)
         local raw = {}
         if type(col) == "table" and col.__type == "tumor" then
             for _, el in ipairs(col.elements) do
-                raw[#raw + 1] = tostring(el)
+                raw[#raw + 1] = tostring(unwrap_json_null(el))
             end
         elseif type(col) == "table" then
             for _, el in ipairs(col) do
@@ -1076,7 +1123,7 @@ function interpreter:eval_call(expr)
             return string.find(col, tostring(target), 1, true) ~= nil
         elseif type(col) == "table" and col.__type == "tumor" then
             for _, v in ipairs(col.elements) do
-                if v == target then return true end
+                if unwrap_json_null(v) == target then return true end
             end
             return false
         elseif type(col) == "table" and col.__type == "membrane" then
@@ -1107,9 +1154,9 @@ function interpreter:eval_call(expr)
 
     -- math routines
     elseif gene_name == "random" or (module_name == "math" and gene_name == "random") then
-        if #args == 0 then
+        if arg_count == 0 then
             return math.random()
-        elseif #args == 1 then
+        elseif arg_count == 1 then
             local max_val = tonumber(args[1]) or 1
             if max_val <= 1 then return math.random() * max_val end
             return math.random(1, math.floor(max_val))
@@ -1143,14 +1190,16 @@ function interpreter:eval_call(expr)
         return math.abs(tonumber(args[1]) or 0)
     elseif gene_name == "min" or (module_name == "math" and gene_name == "min") then
         local m = nil
-        for _, v in ipairs(args) do
+        for i = 1, arg_count do
+            local v = args[i]
             local num = tonumber(v)
             if num and (m == nil or num < m) then m = num end
         end
         return m
     elseif gene_name == "max" or (module_name == "math" and gene_name == "max") then
         local m = nil
-        for _, v in ipairs(args) do
+        for i = 1, arg_count do
+            local v = args[i]
             local num = tonumber(v)
             if num and (m == nil or num > m) then m = num end
         end
@@ -1213,7 +1262,7 @@ function interpreter:eval_call(expr)
         if val == nil and err then
             error("GENOMIC_CORRUPTION: failed to express json payload: " .. tostring(err))
         end
-        return val
+        return unwrap_json_null(val)
     elseif gene_name == "karyotype"
        or ((module_name == "json" or module_name == "genome") and (gene_name == "karyotype" or gene_name == "diagnose")) then
         return json_mod.karyotype(args[1])
@@ -1237,14 +1286,14 @@ function interpreter:eval_call(expr)
         if val == nil and err then
             error("GENOMIC_CORRUPTION: failed to ingest json: " .. tostring(err))
         end
-        return val
+        return unwrap_json_null(val)
 
     -- binary capsid routines
     elseif gene_name == "condense"
        or ((module_name == "capsid" or module_name == "histone" or module_name == "binary" or module_name == "struct") and (gene_name == "condense" or gene_name == "pack" or gene_name == "capsulate")) then
         local fmt = tostring(args[1] or "")
         local pack_args = {}
-        for i = 2, #args do
+        for i = 2, arg_count do
             pack_args[#pack_args + 1] = args[i]
         end
         return capsid_mod.condense(fmt, table.unpack(pack_args))
@@ -1264,7 +1313,7 @@ function interpreter:eval_call(expr)
         local buf = tostring(args[2] or "")
         local off = tonumber(args[3]) or 0
         local pack_args = {}
-        for i = 4, #args do
+        for i = 4, arg_count do
             pack_args[#pack_args + 1] = args[i]
         end
         return capsid_mod.splice_into(fmt, buf, off, table.unpack(pack_args))
