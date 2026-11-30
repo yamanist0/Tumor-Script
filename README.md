@@ -34,6 +34,10 @@
   </p>
 </div>
 
+<p align="center">
+  <img src="tumorscript-demo.gif" alt="TumorScript demo showing DNA values mutating on each read, RNA constants remaining stable, and quarantine pausing mutation" width="100%">
+</p>
+
 <!-- table of contents -->
 <details>
   <summary>Table of Contents</summary>
