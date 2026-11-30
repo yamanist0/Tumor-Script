@@ -4,13 +4,7 @@ From the repository root, run the example with `model.safetensors`,
 `config.json`, and `vocab.json` in this directory:
 
 ```powershell
-lua main.lua examples/gpt/llama2.tmq
-```
-
-You can also use the compiled interpreter:
-
-```powershell
-bin/tumorscript.exe examples/gpt/llama2.tmq
+tumorscript.exe examples/gpt/llama2.tmq
 ```
 
 Enter a prompt and press Enter. An empty prompt uses the beginning token. The
