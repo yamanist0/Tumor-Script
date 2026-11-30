@@ -271,7 +271,7 @@ Running `tumorscript` with no arguments opens the real-time biomorphic REPL. You
 ```text
 $ tumorscript
 ======================================================================
-  TumorScript Interactive Malignancy Shell (REPL) v1.0.0
+  TumorScript Interactive Malignancy Shell (REPL) v1.0.1
   Type expressions to evaluate or statements to execute.
   Type ':help' for clinical commands, ':exit' to quit.
 ======================================================================
@@ -516,7 +516,7 @@ Wiki Documentation: [https://github.com/yamanist0/Tumor-Script/wiki](https://git
 [issues-url]: https://github.com/yamanist0/Tumor-Script/issues
 [license-shield]: https://img.shields.io/badge/license-MIT-green.svg?style=for-the-badge
 [license-url]: https://github.com/yamanist0/Tumor-Script/blob/main/LICENSE
-[version-shield]: https://img.shields.io/badge/version-1.0.0-rose.svg?style=for-the-badge
+[version-shield]: https://img.shields.io/badge/version-1.0.1-rose.svg?style=for-the-badge
 [version-url]: https://github.com/yamanist0/Tumor-Script/releases
 [product-screenshot]: https://raw.githubusercontent.com/yamanist0/Tumor-Script/main/icon.svg
 [Rust-badge]: https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white

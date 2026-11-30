@@ -1,0 +1,45 @@
+[1mdiff --git a/target/release/build/mlua-sys-cdc099ed193e539e/out/lib/flag_check.c b/target/release/build/mlua-sys-cdc099ed193e539e/out/lib/flag_check.c[m
+[1mindex f1d95ed..c84eec5 100644[m
+[1m--- a/target/release/build/mlua-sys-cdc099ed193e539e/out/lib/flag_check.c[m
+[1m+++ b/target/release/build/mlua-sys-cdc099ed193e539e/out/lib/flag_check.c[m
+[36m@@ -1 +1,2 @@[m
+[32m+[m[32m// main function where the code starts running[m
+ int main(void) { return 0; }[m
+\ No newline at end of file[m
+[1mdiff --git a/tumorscript/src/capsid.lua b/tumorscript/src/capsid.lua[m
+[1mindex 5b9b7ca..a7c55db 100644[m
+[1m--- a/tumorscript/src/capsid.lua[m
+[1m+++ b/tumorscript/src/capsid.lua[m
+[36m@@ -363,6 +363,7 @@[m [mfunction capsid.karyotype_binary(buffer)[m
+             "strain", "sterile_capsid",[m
+         })[m
+     end[m
+[32m+[m[32m    print("Initializing counts table")[m
+     local counts = {}[m
+     local null_count = 0[m
+     local ascii_count = 0[m
+[1mdiff --git a/tumorscript/src/interpreter.lua b/tumorscript/src/interpreter.lua[m
+[1mindex e1a7154..5945f0a 100644[m
+[1m--- a/tumorscript/src/interpreter.lua[m
+[1m+++ b/tumorscript/src/interpreter.lua[m
+[36m@@ -669,6 +669,7 @@[m [mfunction interpreter:eval_expression(expr)[m
+     elseif t == "nil_literal" then[m
+         return nil[m
+     elseif t == "tumor_literal" then[m
+[32m+[m[32m        -- empty table to hold the elements[m
+         local elems = {}[m
+         for _, el_expr in ipairs(expr.elements) do[m
+             elems[#elems + 1] = self:eval_expression(el_expr)[m
+[1mdiff --git a/tumorscript/src/memory.lua b/tumorscript/src/memory.lua[m
+[1mindex 9d7a367..d21106a 100644[m
+[1m--- a/tumorscript/src/memory.lua[m
+[1m+++ b/tumorscript/src/memory.lua[m
+[36m@@ -227,7 +227,7 @@[m [mfunction memory:read(name)[m
+         end[m
+     end[m
+ [m
+[31m-    -- check for organ failure[m
+[32m+[m[32m-- see if organ failure happened[m
+     self:check_organ_failure()[m
+ [m
+     return var.value[m

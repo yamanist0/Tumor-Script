@@ -29,7 +29,7 @@ local c = {
 -- prints the interactive shell banner
 local function print_banner()
     print(c.b_cyan .. "====================================================================" .. c.reset)
-    print(c.b_cyan .. "  TumorScript v1.0.0 " .. c.yellow .. "- Biomorphic Interactive Shell (Petri Dish)" .. c.reset)
+    print(c.b_cyan .. "  TumorScript v1.0.1 " .. c.yellow .. "- Biomorphic Interactive Shell (Petri Dish)" .. c.reset)
     print(c.cyan   .. "  Type " .. c.b_yel .. ":help" .. c.cyan .. " for commands, " .. c.b_yel .. ":vitals" .. c.cyan .. " for telemetry, " .. c.b_red .. ":exit" .. c.cyan .. " to quit." .. c.reset)
     print(c.dim    .. "  Variables decay live upon observation. Handle specimens carefully." .. c.reset)
     print(c.b_cyan .. "====================================================================" .. c.reset)

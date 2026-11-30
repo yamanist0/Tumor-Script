@@ -17,7 +17,7 @@ local function read_file(path)
 end
 
 local function print_help(prog)
-    print("TumorScript Interpreter v1.0.0")
+    print("TumorScript Interpreter v1.0.1")
     print("usage: " .. prog .. " [options] [file.tmq]")
     print("\noptions:")
     print("  -i, --repl        launch interactive biomorphic shell")
@@ -40,7 +40,7 @@ local function main()
     end
 
     if filename == "--version" or filename == "-v" then
-        print("TumorScript v1.0.0")
+        print("TumorScript v1.0.1")
         os.exit(0)
     end
 
